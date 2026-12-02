@@ -165,7 +165,19 @@ beim Öffnen der Ansicht und täglich über den Cron (Anwendungsberechtigung `Au
 in der App die delegierte Berechtigung `AuditLog.Read.All`). Gesichert werden keine Anmeldungen, keine
 IP-Adressen, keine geänderten Werte und keine reinen Lesezugriffe. Als Administrator gilt, wer eine Rolle hält
 oder in den letzten 30 Tagen über PIM aktiviert hat. Offen ist die Aufbewahrungsdauer: Das Cockpit löscht nichts.
-Änderungen außerhalb von Entra (Exchange-Verwaltung, SharePoint-Verwaltung, Purview) stehen nicht darin.
+
+**Prüfprotokolle:** Dasselbe Protokoll enthält zusätzlich, was die Administratoren außerhalb von Entra getan haben.
+Quelle ist das einheitliche Überwachungsprotokoll (Purview, je nach Lizenz mindestens 180 Tage). Aufgenommen werden
+Zugriffe auf fremde Postfächer (Kategorie „Postfachzugriff“, mit Hinweis „als Administrator“ oder „als Delegierter“),
+Zugriffe auf fremde OneDrives („OneDrive-Zugriff“), Exchange-Verwaltung (Cmdlets mit ihren Parametern, ohne
+Kennwörter und Token), SharePoint-Verwaltung (Websitesammlungs-Administratoren, Freigaberichtlinien) und
+Compliance-Verwaltung (Purview-Suchen, eDiscovery). Der eigene Postfach- und OneDrive-Zugriff ist nicht darin.
+Zugriffe stehen je Tag, Konto, Objekt und Vorgang als eine Zeile mit der Spalte „Anzahl“, nie einzeln und nie mit
+Inhalten, Betreffs oder Dateinamen. Der Abruf läuft asynchron und dauert einige Minuten: in der Ansicht über
+„Prüfprotokolle jetzt holen (letzte 7 Tage)“ und täglich über den Cron (Schritt 7). Dafür braucht die App die
+delegierte Berechtigung `AuditLogsQuery.Read.All`, die Cron-App die Anwendungsberechtigung gleichen Namens. Die Liste
+braucht die Spalte „Anzahl“; sie kommt über Einstellungen → „Listen prüfen / anlegen“. Das Protokoll nennt
+Postfachbesitzer und Administratoren, die Liste gehört auf zentrale IT, CISO und Revision beschränkt.
 
 ## 4. Rollen
 
@@ -238,6 +250,8 @@ Der Lauf erledigt:
 5. Höchstzahlen der Admin-Rollen prüfen, bei Überschreitung Mail an den Verantwortlichen
 6. Änderungen der Administratoren nach `Compliance_Adminprotokoll` sichern (läuft auch bei
    abgeschalteten Erinnerungen, keine Mail)
+7. Prüfprotokolle (Zugriffe auf fremde Postfächer und OneDrives, Exchange-, SharePoint- und
+   Compliance-Verwaltung) ebenfalls dorthin sichern, je Tag zusammengefasst, keine Mail
 
 Jede Mail verlinkt direkt auf den betroffenen Eintrag. Erinnerungen zu Risiken, Maßnahmen und
 Vorfällen verschickt der Cron des RMS.

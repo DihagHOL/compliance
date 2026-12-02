@@ -14,6 +14,10 @@ kann (zeitgesteuerte Erinnerungen und Berichte):
   6. Admin-Protokoll: Aenderungen von Konten mit Admin-Rollen aus dem Entra-
      Verzeichnisprotokoll nach Compliance_Adminprotokoll sichern (Entra haelt
      sie nur 30 Tage), keine Mail
+  7. Pruefprotokolle: Zugriffe der Administratoren auf fremde Postfaecher und OneDrives,
+     Exchange-, SharePoint- und Compliance-Verwaltung aus dem einheitlichen
+     Ueberwachungsprotokoll, je Tag zusammengefasst, ebenfalls nach
+     Compliance_Adminprotokoll; braucht AuditLogsQuery.Read.All, keine Mail
 
 Controls/SoA, Risiken, Vorfaelle und Massnahmen fuehrt das RMS; dessen eigener
 Cron (richtlinienmanagementsystem/scripts/erinnerungen.mjs) erinnert dort.
@@ -31,6 +35,7 @@ import os
 import re
 import sys
 import json
+import time
 import datetime
 import urllib.request
 import urllib.parse
@@ -737,12 +742,209 @@ def run_adminprotokoll(k):
 
 
 # --------------------------------------------------------------------------
+# 7. Pruefprotokolle: Zugriffe der Administratoren aus dem einheitlichen
+#    Ueberwachungsprotokoll (Postfaecher, OneDrive, Exchange, SharePoint, Purview)
+# --------------------------------------------------------------------------
+
+AUDIT_TAGE = 7
+AUDIT_OP_DE = {
+    "MailItemsAccessed": "E-Mails gelesen", "Create": "Element erstellt", "Update": "Element geändert",
+    "SoftDelete": "Element gelöscht", "HardDelete": "Element endgültig gelöscht",
+    "MoveToDeletedItems": "Element in Gelöschte Elemente verschoben", "Send": "E-Mail gesendet",
+    "SendAs": "Senden als", "SendOnBehalf": "Senden im Auftrag", "MailboxLogin": "Postfachanmeldung",
+    "Copy": "Element kopiert", "Move": "Element verschoben", "FileAccessed": "Datei geöffnet",
+    "FilePreviewed": "Datei angezeigt", "FileDownloaded": "Datei heruntergeladen", "FileModified": "Datei geändert",
+    "FileDeleted": "Datei gelöscht", "FileUploaded": "Datei hochgeladen", "SharingSet": "Freigabe gesetzt",
+    "AddedToGroup": "zu Gruppe hinzugefügt",
+}
+AUDIT_POSTFACH = ("exchangeitem", "exchangeitemaggregated", "exchangeitemgroup")
+AUDIT_SP_ADMIN = ("SiteCollectionAdminAdded", "SiteCollectionAdminRemoved", "SharingPolicyChanged",
+                  "SiteDeleted", "SiteCollectionCreated")
+
+
+def _ohne_zeichen(s):
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def audit_pruefzeile(rec, erlaubt):
+    """Ein Datensatz des Ueberwachungsprotokolls als Zeile der Liste (gleiche Auswertung wie
+    auditPruefZeile in js/pim.js). None, wenn er fuer die Pruefung unwichtig ist."""
+    d = rec.get("auditData") or {}
+    typ = str(rec.get("auditLogRecordType") or d.get("RecordType") or "").lower()
+    op = rec.get("operation") or d.get("Operation") or ""
+    konto = rec.get("userPrincipalName") or d.get("UserId") or ""
+    zeit = rec.get("createdDateTime") or d.get("CreationTime") or ""
+    if not konto or not op or not zeit:
+        return None
+    kl = str(konto).lower()
+    if erlaubt is not None and kl not in erlaubt:
+        return None
+    tag = str(zeit)[:10]
+    status = str(d.get("ResultStatus") or "").lower()
+    if not status or status in ("true", "success", "succeeded", "partiallysucceeded"):
+        ergebnis = "success"
+    elif status in ("false", "failed", "failure"):
+        ergebnis = "failure"
+    else:
+        ergebnis = status
+    bezeichnung = f"{AUDIT_OP_DE[op]} ({op})" if op in AUDIT_OP_DE else op
+    parameter = " ".join(
+        f"{p.get('Name')}={p.get('Value')}" for p in (d.get("Parameters") or [])
+        if p and not re.search(r"pass|secret|credential|token", str(p.get("Name") or ""), re.I))[:250]
+
+    def einzeln(kategorie, dienst, ziel, hinweis):
+        return {"Title": (rec.get("id") or f"{kl}|{zeit}|{op}")[:250], "Zeit": zeit, "Konto": konto,
+                "Kategorie": kategorie, "Aktivitaet": op, "Dienst": dienst, "Ziel": str(ziel or "")[:250],
+                "Ergebnis": ergebnis, "Hinweis": str(hinweis or "")[:250], "Anzahl": 1}
+
+    def gesamt(schluessel, kategorie, dienst, ziel, hinweis, anzahl):
+        return {"Title": schluessel[:250], "Zeit": zeit, "Konto": konto, "Kategorie": kategorie,
+                "Aktivitaet": bezeichnung, "Dienst": dienst, "Ziel": str(ziel)[:250], "Ergebnis": ergebnis,
+                "Hinweis": hinweis, "Anzahl": anzahl}
+
+    if typ == "exchangeadmin":
+        return einzeln("Exchange-Verwaltung", "Exchange", d.get("ObjectId") or rec.get("objectId"), parameter)
+    if typ in AUDIT_POSTFACH:
+        besitzer = str(d.get("MailboxOwnerUPN") or "").lower()
+        if not besitzer or besitzer == kl:
+            return None
+        lt = str(d.get("LogonType") if d.get("LogonType") is not None else "").lower()
+        als = "als Administrator" if lt in ("1", "admin") else "als Delegierter" if lt in ("2", "delegate") else ""
+        affected = d.get("AffectedItems")
+        try:
+            anzahl = int(d.get("OperationCount") or 0)
+        except (TypeError, ValueError):
+            anzahl = 0
+        anzahl = anzahl or (len(affected) if isinstance(affected, list) else 0) or 1
+        return gesamt(f"zug|{tag}|{kl}|{besitzer}|{op}|{lt}", "Postfachzugriff", "Exchange",
+                      f"Postfach {besitzer}", als, anzahl)
+    if op in AUDIT_SP_ADMIN:
+        return einzeln("SharePoint-Verwaltung", "SharePoint", d.get("ObjectId") or d.get("SiteUrl"),
+                       d.get("TargetUserOrGroupName"))
+    od = re.search(r"-my\.sharepoint\.com/personal/([^/]+)", d.get("SiteUrl") or "", re.I)
+    if od and _ohne_zeichen(od.group(1)) != _ohne_zeichen(kl):
+        return gesamt(f"od|{tag}|{kl}|{od.group(1).lower()}|{op}", "OneDrive-Zugriff", "OneDrive",
+                      f"OneDrive {od.group(1)}", "", 1)
+    if typ == "securitycompliancecentereopcmdlet" or "compliancesearch" in typ or "ediscovery" in typ:
+        return einzeln("Compliance-Verwaltung", "Purview", d.get("ObjectId") or rec.get("objectId"), parameter)
+    return None
+
+
+def audit_aggregiere(zeilen):
+    """Gleiche Title zusammenfassen: Anzahl addieren, juengste Zeit behalten."""
+    nach = {}
+    for z in zeilen:
+        e = nach.get(z["Title"])
+        if e is None:
+            nach[z["Title"]] = dict(z)
+        else:
+            e["Anzahl"] += z["Anzahl"]
+            if z["Zeit"] > e["Zeit"]:
+                e["Zeit"] = z["Zeit"]
+    return list(nach.values())
+
+
+def audit_suche(upns):
+    """Asynchrone Suche im einheitlichen Ueberwachungsprotokoll fuer die letzten AUDIT_TAGE Tage,
+    liefert die Rohdatensaetze. Die API liegt je nach Mandant in beta oder v1.0."""
+    von = (NOW - AUDIT_TAGE * datetime.timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
+    bis = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {"displayName": "Compliance-Cron " + NOW.strftime("%Y-%m-%dT%H:%M:%S"),
+            "filterStartDateTime": von, "filterEndDateTime": bis, "userPrincipalNameFilters": upns}
+    basis = None
+    for version in ("beta", "v1.0"):
+        try:
+            auftrag = api("POST", f"https://graph.microsoft.com/{version}/security/auditLog/queries", body)
+            basis = f"https://graph.microsoft.com/{version}/security/auditLog/queries"
+            break
+        except RuntimeError as e:
+            if "-> 401" in str(e) or "-> 403" in str(e) or version == "v1.0":
+                raise
+    status = auftrag.get("status")
+    for _ in range(90):
+        if status == "succeeded":
+            break
+        if status in ("failed", "cancelled"):
+            raise RuntimeError(f"Suche endete mit Status {status}")
+        time.sleep(10)
+        status = api("GET", f"{basis}/{auftrag['id']}").get("status")
+    else:
+        raise RuntimeError("Suche nach 15 Minuten nicht fertig")
+    roh, url = [], f"{basis}/{auftrag['id']}/records?$top=1000"
+    while url and len(roh) < 100000:
+        d = api("GET", url)
+        roh += d.get("value", [])
+        url = d.get("@odata.nextLink")
+    return roh
+
+
+def run_auditprotokoll(k):
+    """Sichert Zugriffe der Administratoren auf fremde Postfaecher und OneDrives sowie ihre
+    Exchange-, SharePoint- und Compliance-Verwaltung aus dem einheitlichen Ueberwachungsprotokoll
+    (das haelt je nach Lizenz 180 Tage oder laenger). Zugriffe werden je Tag, Konto, Objekt und
+    Vorgang zusammengefasst (Anzahl). Braucht die Anwendungsberechtigung AuditLogsQuery.Read.All;
+    ohne sie und ohne die Spalte Anzahl in der Liste wird uebersprungen."""
+    try:
+        d = api("GET", f"/sites/{SITE_ID}/lists/{L_ADMINPROTOKOLL}/columns?$select=name&$top=200")
+    except RuntimeError as e:
+        if "-> 404" in str(e):
+            print(f"Pruefprotokolle: Liste {L_ADMINPROTOKOLL} existiert noch nicht, uebersprungen.")
+            return
+        raise
+    if not any(c.get("name") == "Anzahl" for c in d.get("value", [])):
+        print(f"Pruefprotokolle: in {L_ADMINPROTOKOLL} fehlt die Spalte Anzahl "
+              "(App: Einstellungen, Listen pruefen / anlegen), uebersprungen.")
+        return
+    try:
+        konten = admin_konten()
+    except RuntimeError as e:
+        print(f"Pruefprotokolle: Konten mit Admin-Rollen nicht lesbar ({str(e)[:120]}), uebersprungen.")
+        return
+    upns = sorted({str(v) for v in konten.values() if "@" in str(v)})
+    if not upns:
+        print("Pruefprotokolle: keine Konten mit Admin-Rollen gefunden, uebersprungen.")
+        return
+    try:
+        roh = audit_suche(upns)
+    except RuntimeError as e:
+        if "-> 401" in str(e) or "-> 403" in str(e):
+            print("Pruefprotokolle: keine Berechtigung (Anwendungsberechtigung AuditLogsQuery.Read.All fehlt), "
+                  "uebersprungen.")
+            return
+        raise
+    erlaubt = {u.lower() for u in upns}
+    zeilen = audit_aggregiere([z for z in (audit_pruefzeile(r, erlaubt) for r in roh) if z])
+
+    vorhanden, url = {}, f"/sites/{SITE_ID}/lists/{L_ADMINPROTOKOLL}/items?expand=fields(select=Title,Anzahl)&$top=999"
+    while url:
+        d = api("GET", url)
+        for i in d.get("value", []):
+            vorhanden[(i.get("fields") or {}).get("Title")] = (i["id"], i.get("fields", {}).get("Anzahl"))
+        url = d.get("@odata.nextLink")
+
+    neu = aktualisiert = 0
+    for z in zeilen:
+        try:
+            alt = vorhanden.get(z["Title"])
+            if alt is None:
+                create_item(L_ADMINPROTOKOLL, z)
+                neu += 1
+            elif z["Anzahl"] > (int(alt[1] or 0) or 1):
+                patch_fields(L_ADMINPROTOKOLL, alt[0], {"Anzahl": z["Anzahl"], "Zeit": z["Zeit"]})
+                aktualisiert += 1
+        except Exception as e:
+            print(f"WARN Pruefprotokolle {z['Title']}: {e}", file=sys.stderr)
+    print(f"Pruefprotokolle: {len(roh)} Datensaetze von {len(upns)} Konten gelesen, "
+          f"{neu} neue Eintraege, {aktualisiert} aktualisiert{' (dry-run)' if DRY_RUN else ''}.")
+
+
+# --------------------------------------------------------------------------
 
 def main():
     k = load_konfig()
     print(f"Compliance-Cron gestartet {NOW.isoformat()} (dry-run={DRY_RUN})")
     # Das Sichern der PIM-Aktivierungen und des Admin-Protokolls ist keine Erinnerung und läuft immer.
-    for sicherung in (run_pim, run_adminprotokoll):
+    for sicherung in (run_pim, run_adminprotokoll, run_auditprotokoll):
         try:
             sicherung(k)
         except Exception as e:

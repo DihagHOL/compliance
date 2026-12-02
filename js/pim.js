@@ -623,8 +623,111 @@ const Pim = {
     });
     await parallelAbarbeiten(neu, 3, x => Store.save("adminprotokoll", null, x));
     return { neu: neu.length, konten: Object.keys(konten).length };
+  },
+
+  // Prüfprotokolle aus dem einheitlichen Überwachungsprotokoll: Zugriffe der Administratoren auf
+  // fremde Postfächer und OneDrives, Exchange- und Compliance-Verwaltung, SharePoint-Verwaltung.
+  // Die Suche läuft asynchron und braucht Minuten. Zugriffe werden je Tag, Konto, Objekt und
+  // Vorgang zusammengefasst (Anzahl), sonst wären es Tausende Zeilen.
+  async sichereAuditprotokoll({ tage = 7, fortschritt = () => {} } = {}) {
+    const vorhanden = await Store.loadOderLeer("adminprotokoll");
+    if (Store.fehlendeListen.has(CC_LISTS.adminprotokoll)) return { neu: 0, aktualisiert: 0, listeFehlt: true };
+    // Eine ältere Liste hat die Spalte Anzahl noch nicht: erst nach „Listen prüfen / anlegen“ sichern.
+    const spalten = await graphFetch(`/sites/${await getSiteId()}/lists/${encodeURIComponent(CC_LISTS.adminprotokoll)}/columns?$select=name&$top=200`);
+    if (!spalten.value.some(c => c.name === "Anzahl")) return { neu: 0, aktualisiert: 0, spalteFehlt: true };
+    const konten = await this.adminKonten();
+    const upns = [...new Set(Object.values(konten).map(k => String(k)))];
+    if (!upns.length) return { neu: 0, aktualisiert: 0, konten: 0 };
+    const tag = d => new Date(d).toISOString().slice(0, 10);
+    fortschritt("Suche wird angelegt …");
+    const auftrag = await Purview.auditQueryStart({ von: tag(Date.now() - tage * 86400000), bis: tag(Date.now()), benutzer: upns });
+    let status = auftrag.status;
+    for (let i = 1; status !== "succeeded"; i++) {
+      if (status === "failed" || status === "cancelled" || i > 120) throw new Error(`Die Überwachungssuche endete mit Status „${status}“ (Abfrage ${i}).`);
+      fortschritt(`Suche läuft (${status || "wartet"}, Abfrage ${i}) …`);
+      await new Promise(r => setTimeout(r, 5000));
+      status = (await Purview.auditQueryStatus(auftrag.id)).status;
+    }
+    fortschritt("Datensätze werden gelesen …");
+    const roh = await Purview.auditQueryRohdaten(auftrag.id, 60000);
+    const erlaubt = new Set(upns.map(u => u.toLowerCase()));
+    const zeilen = auditAggregiere(roh.map(r => auditPruefZeile(r, erlaubt)).filter(Boolean));
+    const nachTitel = {};
+    vorhanden.forEach(v => { nachTitel[v.Title] = v; });
+    let neu = 0, aktualisiert = 0;
+    await parallelAbarbeiten(zeilen, 3, async z => {
+      const alt = nachTitel[z.Title];
+      if (!alt) { await Store.save("adminprotokoll", null, z); neu++; }
+      else if (z.Anzahl > (Number(alt.Anzahl) || 1)) { await Store.save("adminprotokoll", alt.id, { Anzahl: z.Anzahl, Zeit: z.Zeit }); aktualisiert++; }
+    });
+    return { neu, aktualisiert, konten: upns.length, gelesen: roh.length };
   }
 };
+
+// ---- Auswertung der Datensätze des einheitlichen Überwachungsprotokolls ------------------
+
+const CC_AUDIT_OP_DE = {
+  MailItemsAccessed: "E-Mails gelesen", Create: "Element erstellt", Update: "Element geändert", SoftDelete: "Element gelöscht",
+  HardDelete: "Element endgültig gelöscht", MoveToDeletedItems: "Element in Gelöschte Elemente verschoben", Send: "E-Mail gesendet",
+  SendAs: "Senden als", SendOnBehalf: "Senden im Auftrag", MailboxLogin: "Postfachanmeldung", Copy: "Element kopiert", Move: "Element verschoben",
+  FileAccessed: "Datei geöffnet", FilePreviewed: "Datei angezeigt", FileDownloaded: "Datei heruntergeladen", FileModified: "Datei geändert",
+  FileDeleted: "Datei gelöscht", FileUploaded: "Datei hochgeladen", SharingSet: "Freigabe gesetzt", AddedToGroup: "zu Gruppe hinzugefügt"
+};
+const CC_AUDIT_POSTFACH = ["exchangeitem", "exchangeitemaggregated", "exchangeitemgroup"];
+const CC_AUDIT_SP_ADMIN = ["SiteCollectionAdminAdded", "SiteCollectionAdminRemoved", "SharingPolicyChanged", "SiteDeleted", "SiteCollectionCreated"];
+
+// Eine Zeile je Datensatz oder je Zusammenfassung (gleicher Title); null, wenn der Datensatz für die Prüfung unwichtig ist.
+function auditPruefZeile(rec, erlaubteKonten) {
+  const d = rec.auditData || {};
+  const typ = String(rec.auditLogRecordType || d.RecordType || "").toLowerCase();
+  const op = rec.operation || d.Operation || "";
+  const konto = rec.userPrincipalName || d.UserId || "";
+  const zeit = rec.createdDateTime || d.CreationTime || "";
+  if (!konto || !op || !zeit) return null;
+  const kl = String(konto).toLowerCase();
+  if (erlaubteKonten && !erlaubteKonten.has(kl)) return null;
+  const tag = String(zeit).slice(0, 10);
+  const status = String(d.ResultStatus || "").toLowerCase();
+  const ergebnis = !status || /^(true|success|succeeded|partiallysucceeded)$/.test(status) ? "success" : (/^(false|failed|failure)$/.test(status) ? "failure" : status);
+  const bezeichnung = CC_AUDIT_OP_DE[op] ? `${CC_AUDIT_OP_DE[op]} (${op})` : op;
+  const parameter = (d.Parameters || []).filter(p => p && !/pass|secret|credential|token/i.test(p.Name || ""))
+    .map(p => `${p.Name}=${p.Value}`).join(" ").slice(0, 250);
+  const einzeln = (kategorie, dienst, ziel, hinweis) => ({ Title: rec.id || `${kl}|${zeit}|${op}`, Zeit: zeit, Konto: konto, Kategorie: kategorie, Aktivitaet: op, Dienst: dienst,
+    Ziel: String(ziel || "").slice(0, 250), Ergebnis: ergebnis, Hinweis: String(hinweis || "").slice(0, 250), Anzahl: 1 });
+  const gesamt = (schluessel, kategorie, dienst, ziel, hinweis, anzahl) => ({ Title: schluessel.slice(0, 250), Zeit: zeit, Konto: konto, Kategorie: kategorie, Aktivitaet: bezeichnung,
+    Dienst: dienst, Ziel: String(ziel).slice(0, 250), Ergebnis: ergebnis, Hinweis: hinweis, Anzahl: anzahl });
+
+  if (typ === "exchangeadmin") return einzeln("Exchange-Verwaltung", "Exchange", d.ObjectId || rec.objectId, parameter);
+  if (CC_AUDIT_POSTFACH.includes(typ)) {
+    const besitzer = String(d.MailboxOwnerUPN || "").toLowerCase();
+    if (!besitzer || besitzer === kl) return null;
+    const lt = String(d.LogonType === undefined ? "" : d.LogonType).toLowerCase();
+    const als = lt === "1" || lt === "admin" ? "als Administrator" : lt === "2" || lt === "delegate" ? "als Delegierter" : "";
+    const anzahl = Number(d.OperationCount) || (Array.isArray(d.AffectedItems) ? d.AffectedItems.length : 0) || 1;
+    return gesamt(`zug|${tag}|${kl}|${besitzer}|${op}|${lt}`, "Postfachzugriff", "Exchange", `Postfach ${besitzer}`, als, anzahl);
+  }
+  if (CC_AUDIT_SP_ADMIN.includes(op)) return einzeln("SharePoint-Verwaltung", "SharePoint", d.ObjectId || d.SiteUrl, d.TargetUserOrGroupName);
+  const od = /-my\.sharepoint\.com\/personal\/([^\/]+)/i.exec(d.SiteUrl || "");
+  const ohneZeichen = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (od && ohneZeichen(od[1]) !== ohneZeichen(kl)) {
+    return gesamt(`od|${tag}|${kl}|${od[1].toLowerCase()}|${op}`, "OneDrive-Zugriff", "OneDrive", `OneDrive ${od[1]}`, "", 1);
+  }
+  if (typ === "securitycompliancecentereopcmdlet" || typ.includes("compliancesearch") || typ.includes("ediscovery")) {
+    return einzeln("Compliance-Verwaltung", "Purview", d.ObjectId || rec.objectId, parameter);
+  }
+  return null;
+}
+
+// Gleiche Title zusammenfassen: Anzahl addieren, jüngste Zeit behalten.
+function auditAggregiere(zeilen) {
+  const nach = new Map();
+  zeilen.forEach(z => {
+    const e = nach.get(z.Title);
+    if (!e) nach.set(z.Title, { ...z });
+    else { e.Anzahl += z.Anzahl; if (z.Zeit > e.Zeit) e.Zeit = z.Zeit; }
+  });
+  return [...nach.values()];
+}
 
 // Ein Ereignis des Verzeichnisprotokolls als Zeile der Liste. Ohne IP-Adresse und ohne
 // geänderte Werte; Verzeichnis-, Anfrage- und leere Ziele sind Rauschen. Ereignisse ohne

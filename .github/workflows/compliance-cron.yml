@@ -3,7 +3,8 @@ name: Compliance Cron
 # Erinnerungen (VVT/AVV-Pruefungen, Fristen der Betroffenenanfragen), montags
 # der Datenschutz-Wochenbericht, taeglich das Sichern der PIM-Aktivierungen
 # und die Pruefung der Hoechstzahlen der Admin-Rollen (Anlage 3 der KBV) sowie das
-# Sichern der Aenderungen von Administratoren (Entra-Verzeichnisprotokoll, Schritt 6).
+# Sichern der Aenderungen von Administratoren (Entra-Verzeichnisprotokoll, Schritt 6)
+# und ihrer Zugriffe auf fremde Postfaecher und OneDrives (Ueberwachungsprotokoll, Schritt 7).
 # Ohne gesetzte Secrets endet der Lauf als gruener No-op.
 
 on:

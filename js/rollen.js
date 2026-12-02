@@ -1106,7 +1106,7 @@ async function kbrBericht(box, quartalKey) {
 // Protokoll: was die Administratoren im Verzeichnis geändert haben
 // ===========================================================================
 
-async function renderAdminprotokoll(el) {
+async function renderAdminprotokoll(el, meldung = "") {
   el.innerHTML = ladeBox(darfRollenVerwalten() ? "Neue Änderungen werden aus Entra übernommen …" : "Protokoll wird gelesen …");
   let sicherung = null, sicherungFehler = null;
   if (darfRollenVerwalten()) {
@@ -1127,11 +1127,18 @@ async function renderAdminprotokoll(el) {
       „Listen prüfen / anlegen“ wird sie erstellt. Bis dahin wird nichts gesichert.`, "warn") : ""}
     ${sicherungFehler ? fehlerBox(sicherungFehler, "das Entra-Verzeichnisprotokoll") : ""}
     ${sicherung && sicherung.neu ? hinweisBox(`${sicherung.neu} neue Ereignisse aus Entra übernommen (${sicherung.konten} Konten mit Admin-Rollen geprüft).`, "info") : ""}
+    ${meldung}
     <p class="hint">Änderungen im Entra-Verzeichnis, die Konten mit Admin-Rollen ausgelöst haben, etwa Rollen zuweisen,
       Konten ändern oder Richtlinien anpassen. Entra hält sie nur 30 Tage, hier bleiben sie erhalten. Gesichert wird beim
       Öffnen dieser Ansicht und täglich durch den Cron. Es steht nur drin, wer wann was an welchem Objekt geändert hat:
-      keine Anmeldungen, keine IP-Adressen, keine Inhalte, keine reinen Lesezugriffe. Die Liste enthält Angaben zu einzelnen
+      keine Anmeldungen, keine IP-Adressen, keine Inhalte. Die Liste enthält Angaben zu einzelnen
       Administratoren, ihr Zugriff gehört auf zentrale IT, CISO und Revision beschränkt.</p>
+    <p class="hint">Dazu kommen die Prüfprotokolle aus dem einheitlichen Überwachungsprotokoll (Kategorien Postfachzugriff,
+      OneDrive-Zugriff, Exchange-, SharePoint- und Compliance-Verwaltung): Zugriffe der Administratoren auf fremde Postfächer
+      und OneDrives, je Tag, Konto, Objekt und Vorgang zusammengefasst (Spalte Anzahl), nie mit Inhalten. Der Abruf dauert
+      einige Minuten und läuft täglich durch den Cron.</p>
+    ${darfRollenVerwalten() ? `<div class="btn-reihe no-print"><button class="btn-secondary" id="btnApAudit">Prüfprotokolle jetzt holen (letzte 7 Tage)</button>
+      <span class="muted" id="apAuditStand"></span></div>` : ""}
     <div class="form-grid">
       <label>Von<input type="date" id="apVon" value="${tag(new Date(Date.now() - 30 * 86400000))}"></label>
       <label>Bis<input type="date" id="apBis" value="${tag(new Date())}"></label>
@@ -1145,8 +1152,9 @@ async function renderAdminprotokoll(el) {
   const spalten = [
     { key: "Zeit", label: "Zeit", render: a => fmtDatumZeit(a.Zeit) },
     { key: "Konto", label: "Konto" },
-    { key: "Aktivitaet", label: "Aktivität" },
+    { key: "Aktivitaet", label: "Aktivität", render: a => esc(a.Aktivitaet || "") + (a.Hinweis && a.Ergebnis === "success" ? ` <span class="muted">${esc(a.Hinweis)}</span>` : "") },
     { key: "Ziel", label: "Betroffene Objekte" },
+    { key: "Anzahl", label: "Anzahl", render: a => Number(a.Anzahl) > 1 ? esc(a.Anzahl) : "" },
     { key: "Kategorie", label: "Kategorie" },
     { key: "Ergebnis", label: "Ergebnis", render: a => a.Ergebnis === "success" ? statusBadge("Erfolgt")
       : `<span class="status st-red"${a.Hinweis ? ` title="${esc(a.Hinweis)}"` : ""}>${esc(a.Ergebnis || "unbekannt")}</span>` }
@@ -1154,8 +1162,10 @@ async function renderAdminprotokoll(el) {
   const csvSpalten = [
     { key: "Zeit", label: "Zeit (UTC)" }, { key: "Konto", label: "Konto" }, { key: "Kategorie", label: "Kategorie" },
     { key: "Aktivitaet", label: "Aktivität" }, { key: "Ziel", label: "Betroffene Objekte" }, { key: "Dienst", label: "Dienst" },
-    { key: "Ergebnis", label: "Ergebnis" }, { key: "Hinweis", label: "Grund bei Fehlschlag" }, { key: "Title", label: "Ereignis-ID" }
+    { key: "Anzahl", label: "Anzahl" },
+    { key: "Ergebnis", label: "Ergebnis" }, { key: "Hinweis", label: "Hinweis (Grund, Zugriffsart, Parameter)" }, { key: "Title", label: "Ereignis-ID" }
   ];
+  const menge = a => Number(a.Anzahl) || 1;
   const MAX = 300;
 
   const zeige = () => {
@@ -1175,21 +1185,22 @@ async function renderAdminprotokoll(el) {
     const jeKonto = {};
     treffer.forEach(a => {
       const e = jeKonto[a.Konto] = jeKonto[a.Konto] || { konto: a.Konto, anzahl: 0, zuletzt: "" };
-      e.anzahl++;
+      e.anzahl += menge(a);
       if (a.Zeit > e.zuletzt) e.zuletzt = a.Zeit;
     });
     const wer = Object.values(jeKonto).sort((x, y) => y.anzahl - x.anzahl || alphabetisch(x.konto, y.konto));
     const fehlgeschlagen = treffer.filter(a => a.Ergebnis && a.Ergebnis !== "success").length;
+    const gesamt = treffer.reduce((s, a) => s + menge(a), 0);
     document.getElementById("apErgebnis").innerHTML = `
       <div class="stat-row">
-        ${kachel("Ereignisse", treffer.length, "im gewählten Zeitraum und Filter")}
-        ${kachel("Konten", wer.length, "mit Änderungen")}
-        ${kachel("Fehlgeschlagen", fehlgeschlagen, "Änderung nicht ausgeführt")}
-        ${kachel("Gesichert seit", aelteste ? fmtDatum(aelteste) : "–", `insgesamt ${alle.length} Ereignisse`)}
+        ${kachel("Ereignisse", gesamt, "im gewählten Zeitraum und Filter")}
+        ${kachel("Konten", wer.length, "mit Aktivität")}
+        ${kachel("Fehlgeschlagen", fehlgeschlagen, "Vorgang nicht ausgeführt")}
+        ${kachel("Gesichert seit", aelteste ? fmtDatum(aelteste) : "–", `insgesamt ${alle.length} Einträge`)}
       </div>
-      <h3>Wer hat geändert</h3>
+      <h3>Wer war aktiv</h3>
       ${tabelleHtml(wer, [
-        { key: "konto", label: "Konto" }, { key: "anzahl", label: "Änderungen" },
+        { key: "konto", label: "Konto" }, { key: "anzahl", label: "Ereignisse" },
         { key: "zuletzt", label: "zuletzt", render: x => fmtDatumZeit(x.zuletzt) }
       ], { leer: "Keine Ereignisse." })}
       <h3 class="abschnitt">Ereignisse</h3>
@@ -1201,6 +1212,27 @@ async function renderAdminprotokoll(el) {
   ["apVon", "apBis", "apKonto", "apKategorie", "apFehler"].forEach(id => { document.getElementById(id).onchange = zeige; });
   document.getElementById("apSuche").oninput = zeige;
   zeige();
+  const holen = document.getElementById("btnApAudit");
+  if (holen) holen.onclick = async () => {
+    const stand = document.getElementById("apAuditStand");
+    holen.disabled = true;
+    try {
+      const r = await Pim.sichereAuditprotokoll({ tage: 7, fortschritt: t => { stand.textContent = t; } });
+      Store.invalidate("adminprotokoll");
+      if (r.spalteFehlt) {
+        holen.disabled = false;
+        stand.textContent = "";
+        document.getElementById("apErgebnis").insertAdjacentHTML("beforebegin", hinweisBox(`In der Liste <strong>${esc(CC_LISTS.adminprotokoll)}</strong>
+          fehlt die Spalte <strong>Anzahl</strong>. Unter Einstellungen „Listen prüfen / anlegen“ wird sie ergänzt, danach noch einmal holen.`, "warn"));
+        return;
+      }
+      renderAdminprotokoll(el, r.listeFehlt ? "" : hinweisBox(`Überwachungsprotokoll gelesen (${r.gelesen || 0} Datensätze von ${r.konten} Konten): ${r.neu} neue Einträge, ${r.aktualisiert} aktualisiert.`, "info"));
+    } catch (e) {
+      holen.disabled = false;
+      stand.innerHTML = "";
+      document.getElementById("apErgebnis").insertAdjacentHTML("beforebegin", fehlerBox(e, "das einheitliche Überwachungsprotokoll"));
+    }
+  };
 }
 
 // ===========================================================================

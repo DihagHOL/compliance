@@ -385,7 +385,19 @@
     const [kategorie, aktivitaet, ziel] = protokollBeispiele[i % protokollBeispiele.length];
     return { id: neueId(), Title: "demo-ereignis-" + i, Zeit: isoTage(-i * 0.7), Konto: ["it@dihag.com", "erika.muster@dihag.com", "datenschutz@dihag.com"][i % 3],
       Kategorie: kategorie, Aktivitaet: aktivitaet, Dienst: kategorie === "RoleManagement" ? "PIM" : "Core Directory", Ziel: ziel,
-      Ergebnis: i % 13 === 7 ? "failure" : "success", Hinweis: i % 13 === 7 ? "Beispiel für einen Fehlschlag" : "" };
+      Ergebnis: i % 13 === 7 ? "failure" : "success", Hinweis: i % 13 === 7 ? "Beispiel für einen Fehlschlag" : "", Anzahl: 1 };
+  });
+  // Prüfprotokolle aus dem einheitlichen Überwachungsprotokoll (Zugriffe auf fremde Postfächer, Verwaltung)
+  [
+    ["Postfachzugriff", "Exchange", "E-Mails gelesen (MailItemsAccessed)", "Postfach beispiel.person@dihag.com", "als Administrator", 214],
+    ["Postfachzugriff", "Exchange", "Element gelöscht (SoftDelete)", "Postfach beispiel.person@dihag.com", "als Administrator", 3],
+    ["Exchange-Verwaltung", "Exchange", "Add-MailboxPermission", "beispiel.person@dihag.com", "Identity=beispiel.person@dihag.com User=it@dihag.com AccessRights=FullAccess", 1],
+    ["OneDrive-Zugriff", "OneDrive", "Datei geöffnet (FileAccessed)", "OneDrive beispiel_person_dihag_com", "", 12],
+    ["SharePoint-Verwaltung", "SharePoint", "SiteCollectionAdminAdded", "https://dihag.sharepoint.com/sites/Beispiel", "it@dihag.com", 1],
+    ["Compliance-Verwaltung", "Purview", "New-ComplianceSearch", "Suche Beispiel", "ContentMatchQuery=Rechnung", 1]
+  ].forEach(([kategorie, dienst, aktivitaet, ziel, hinweis, anzahl], i) => {
+    daten[CC_LISTS.adminprotokoll].push({ id: neueId(), Title: "demo-pruef-" + i, Zeit: isoTage(-0.3 - i * 0.4), Konto: "it@dihag.com", Kategorie: kategorie, Aktivitaet: aktivitaet,
+      Dienst: dienst, Ziel: ziel, Ergebnis: "success", Hinweis: hinweis, Anzahl: anzahl });
   });
   const offeneGenehmigungen = [{ id: "pa1", approvalId: "ap1", rolleId: ROLLE.ca, rolle: "Administrator für bedingten Zugriff",
     wer: "it@dihag.com", zeit: isoTage(-0.1), begruendung: "[Administration und technischer Support] Ausnahme für Scanner-Konto anlegen", dauer: "PT2H" }];
@@ -479,6 +491,7 @@
     entscheide: async antrag => { offeneGenehmigungen.splice(offeneGenehmigungen.indexOf(antrag), 1); toast("Demo-Modus: Entscheidung nicht an Entra ID gesendet."); },
     aktivierungenAusPim: async () => demoAktivierungen.map(a => ({ ...a })),
     sichereAdminprotokoll: async () => ({ neu: 0, konten: 3 }),
+    sichereAuditprotokoll: async ({ fortschritt = () => {} } = {}) => { fortschritt("Demo-Modus: keine Verbindung zu Microsoft 365"); return { neu: 0, aktualisiert: 0, konten: 3, gelesen: 0 }; },
     technischeIdentitaeten: async () => demoApps
   });
 

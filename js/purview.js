@@ -263,6 +263,11 @@ const Purview = {
     return graphFetch(`/security/auditLog/queries/${id}`, { version: this._auditVersion, scopes: CC_SCOPES.audit });
   },
 
+  // Alle Datensätze einer Suche, seitenweise, unverändert (mit auditData).
+  async auditQueryRohdaten(id, max = 50000) {
+    return graphFetchAll(`/security/auditLog/queries/${id}/records?$top=1000`, { version: this._auditVersion, scopes: CC_SCOPES.audit }, max);
+  },
+
   async auditQueryRecords(id, top = 100) {
     const d = await graphFetch(`/security/auditLog/queries/${id}/records?$top=${top}`, {
       version: this._auditVersion, scopes: CC_SCOPES.audit

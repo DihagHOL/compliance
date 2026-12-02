@@ -244,7 +244,8 @@ const CC_SCHEMA = {
       { name: "Dienst",     label: "Protokollierender Dienst", type: "text" },
       { name: "Ziel",       label: "Betroffene Objekte", type: "text" },
       { name: "Ergebnis",   label: "Ergebnis", type: "text" },
-      { name: "Hinweis",    label: "Grund bei Fehlschlag", type: "text" }
+      { name: "Hinweis",    label: "Hinweis (Grund, Zugriffsart, Parameter)", type: "text" },
+      { name: "Anzahl",     label: "Anzahl Ereignisse (bei Zusammenfassung je Tag)", type: "number" }
     ]
   }
 };
