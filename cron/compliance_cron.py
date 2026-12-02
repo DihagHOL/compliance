@@ -11,6 +11,9 @@ kann (zeitgesteuerte Erinnerungen und Berichte):
      PIM selbst haelt sie nur etwa 30 Tage vor
   5. PIM: Hoechstzahlen der Rollen pruefen (Anlage 3 Par. 11); bei Ueberschreitung
      Mail an den Verantwortlichen (ISB/IT-Leitung), ohne Namen
+  6. Admin-Protokoll: Aenderungen von Konten mit Admin-Rollen aus dem Entra-
+     Verzeichnisprotokoll nach Compliance_Adminprotokoll sichern (Entra haelt
+     sie nur 30 Tage), keine Mail
 
 Controls/SoA, Risiken, Vorfaelle und Massnahmen fuehrt das RMS; dessen eigener
 Cron (richtlinienmanagementsystem/scripts/erinnerungen.mjs) erinnert dort.
@@ -50,6 +53,7 @@ L_ANFRAGEN = "Compliance_Anfragen"
 L_PIM = "Compliance_PIMAktivierungen"
 L_KONFIG = "Compliance_Konfiguration"
 L_REGISTER = "Compliance_Rollenregister"
+L_ADMINPROTOKOLL = "Compliance_Adminprotokoll"
 KONFIG_HOECHSTZAHL = "PimHoechstzahlen"
 
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -591,15 +595,158 @@ def run_hoechstzahlen(k):
 
 
 # --------------------------------------------------------------------------
+# 6. Admin-Protokoll: Aenderungen der Administratoren im Entra-Verzeichnis
+# --------------------------------------------------------------------------
+
+def admin_konten():
+    """Konten, die als Administrator handeln: Personen mit gerade wirksamer Rolle
+    (dauerhaft oder aktiviert) und alle, die in den letzten 30 Tagen eine Rolle
+    ueber PIM aktiviert haben. Ergebnis: {principalId: Konto}. Nur lesend."""
+    konten = {}
+    try:
+        for z in aktive_zuweisungen():
+            p = z.get("principal") or {}
+            if str(p.get("@odata.type") or "").lower().endswith(".user") and z.get("principalId"):
+                konten[z["principalId"]] = p.get("userPrincipalName") or z["principalId"]
+    except RuntimeError as e:
+        if not any(c in str(e) for c in ("-> 400", "-> 401", "-> 403")):
+            raise
+    try:
+        for x in pim_antraege():
+            if x.get("action") == "selfActivate" and x.get("principalId") and x["principalId"] not in konten:
+                p = x.get("principal") or {}
+                konten[x["principalId"]] = p.get("userPrincipalName") or p.get("displayName") or x["principalId"]
+    except RuntimeError as e:
+        if not any(c in str(e) for c in ("-> 401", "-> 403")):
+            raise
+    return konten
+
+
+def protokoll_felder(a, konto=""):
+    """Ein Ereignis des Verzeichnisprotokolls als Zeile der Liste. Ohne IP-Adresse und
+    ohne geaenderte Werte; Verzeichnis-, Anfrage- und leere Ziele sind Rauschen.
+    Ereignisse ohne Benutzerangabe (Dienste, die im Namen eines Kontos lesen) -> None."""
+    u = (a.get("initiatedBy") or {}).get("user") or {}
+    if not u.get("id") and not u.get("userPrincipalName"):
+        return None
+    ziele = []
+    for t in a.get("targetResources") or []:
+        name = t.get("displayName") or t.get("userPrincipalName") or ""
+        art = t.get("type") or ""
+        if not name or art.lower() in ("directory", "other", "request"):
+            continue
+        s = f"{name} ({art})" if art else name
+        if s not in ziele:
+            ziele.append(s)
+    return {
+        "Title": a.get("id", ""),
+        "Zeit": a.get("activityDateTime") or "",
+        "Konto": u.get("userPrincipalName") or konto or u.get("displayName") or u.get("id") or "",
+        "Kategorie": a.get("category") or "",
+        "Aktivitaet": a.get("activityDisplayName") or "",
+        "Dienst": a.get("loggedByService") or "",
+        "Ziel": "; ".join(ziele[:4])[:250],
+        "Ergebnis": a.get("result") or "",
+        "Hinweis": str(a.get("resultReason") or "")[:250],
+    }
+
+
+def protokoll_vorhanden():
+    """Titel und Zeit der schon gesicherten Ereignisse (nur diese Felder, die Liste waechst)."""
+    out, url = [], f"/sites/{SITE_ID}/lists/{L_ADMINPROTOKOLL}/items?expand=fields(select=Title,Zeit,Konto)&$top=999"
+    while url:
+        d = api("GET", url)
+        out += [i.get("fields", {}) for i in d.get("value", [])]
+        url = d.get("@odata.nextLink")
+    return out
+
+
+def run_adminprotokoll(k):
+    """Sichert die Aenderungen, die Konten mit Admin-Rollen im Verzeichnis ausgeloest haben.
+
+    Entra haelt das Verzeichnisprotokoll nur 30 Tage. Je Konto wird ab dem juengsten
+    gesicherten Eintrag gelesen (zwei Tage Ueberlappung gegen verspaetete Ereignisse),
+    ein neues Konto ab 30 Tagen. Bereits gesicherte Ereignisse werden an der ID erkannt.
+    Gesichert werden keine Anmeldungen, keine IP-Adressen und keine geaenderten Werte."""
+    try:
+        vorhanden = protokoll_vorhanden()
+    except RuntimeError as e:
+        if "-> 404" in str(e):
+            print(f"Admin-Protokoll: Liste {L_ADMINPROTOKOLL} existiert noch nicht, uebersprungen.")
+            return
+        raise
+    try:
+        konten = admin_konten()
+    except RuntimeError as e:
+        print(f"Admin-Protokoll: Konten mit Admin-Rollen nicht lesbar ({str(e)[:120]}), uebersprungen.")
+        return
+    if not konten:
+        print("Admin-Protokoll: keine Konten mit Admin-Rollen gefunden, uebersprungen.")
+        return
+
+    titel = {v.get("Title") for v in vorhanden}
+    juengste = {}
+    for v in vorhanden:
+        konto = str(v.get("Konto") or "").lower()
+        if v.get("Zeit") and v["Zeit"] > juengste.get(konto, ""):
+            juengste[konto] = v["Zeit"]
+
+    tag = datetime.timedelta(days=1)
+    neu = []
+    for pid, konto in konten.items():
+        ab = NOW - 30 * tag
+        letzte = juengste.get(str(konto).lower())
+        if letzte:
+            try:
+                ab = max(ab, datetime.datetime.fromisoformat(letzte.replace("Z", "+00:00")) - 2 * tag)
+            except ValueError:
+                pass
+        filt = urllib.parse.quote(
+            f"initiatedBy/user/id eq '{pid}' and activityDateTime ge {ab.strftime('%Y-%m-%dT%H:%M:%SZ')}", safe="")
+        url, gelesen = f"/auditLogs/directoryAudits?$filter={filt}&$top=500", 0
+        try:
+            while url and gelesen < 20000:
+                d = api("GET", url)
+                for a in d.get("value", []):
+                    gelesen += 1
+                    zeile = protokoll_felder(a, konto) if a.get("id") and a["id"] not in titel else None
+                    if zeile:
+                        titel.add(a["id"])
+                        neu.append(zeile)
+                url = d.get("@odata.nextLink")
+        except RuntimeError as e:
+            if "-> 401" in str(e) or "-> 403" in str(e):
+                print("Admin-Protokoll: keine Berechtigung (Anwendungsberechtigung AuditLog.Read.All fehlt), "
+                      "uebersprungen.")
+                return
+            print(f"WARN Admin-Protokoll fuer ein Konto: {e}", file=sys.stderr)
+
+    if DRY_RUN:
+        print(f"Admin-Protokoll: {len(neu)} neue Ereignisse von {len(konten)} Konten wuerden gesichert.")
+        for f in neu[:5]:
+            print(f"  [dry-run] {f['Zeit']} | {f['Aktivitaet']} | {f['Ziel']}")
+        return
+    gesichert = 0
+    for f in neu:
+        try:
+            create_item(L_ADMINPROTOKOLL, f)
+            gesichert += 1
+        except Exception as e:
+            print(f"WARN Admin-Protokoll {f['Title']}: {e}", file=sys.stderr)
+    print(f"Admin-Protokoll: {gesichert} neue Ereignisse von {len(konten)} Konten gesichert.")
+
+
+# --------------------------------------------------------------------------
 
 def main():
     k = load_konfig()
     print(f"Compliance-Cron gestartet {NOW.isoformat()} (dry-run={DRY_RUN})")
-    # Das Sichern der PIM-Aktivierungen ist keine Erinnerung und läuft immer.
-    try:
-        run_pim(k)
-    except Exception as e:
-        print(f"WARN run_pim: {e}", file=sys.stderr)
+    # Das Sichern der PIM-Aktivierungen und des Admin-Protokolls ist keine Erinnerung und läuft immer.
+    for sicherung in (run_pim, run_adminprotokoll):
+        try:
+            sicherung(k)
+        except Exception as e:
+            print(f"WARN {sicherung.__name__}: {e}", file=sys.stderr)
     if not k.get("erinnerungenAktiv", True):
         print("Erinnerungen sind in den App-Einstellungen deaktiviert – nichts zu tun.")
         return

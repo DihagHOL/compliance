@@ -28,6 +28,7 @@ function renderRollen(el) {
     { key: "umstellung", label: "Umstellung auf PIM", render: renderPimUmstellung },
     { key: "regeln",     label: "Aktivierungsregeln", render: renderPimRegeln },
     { key: "technisch",  label: "Technische Identitäten", render: renderTechnischeIdentitaeten },
+    ...(Store.rolle.admin || Store.rolle.ciso || Store.rolle.auditor ? [{ key: "protokoll", label: "Protokoll", render: renderAdminprotokoll }] : []),
     { key: "meine",      label: "Meine Rollen", render: renderMeineRollen }
   ], tabWunsch("rollen"));
 }
@@ -1099,6 +1100,107 @@ async function kbrBericht(box, quartalKey) {
     ...rollenZeilen.map(r => ({ teil: "3", was: r.rolle, wert: r.aktivierungen })),
     ...abweichungen.map(a => ({ teil: "4", was: a.art, wert: a.anzahl }))
   ], [{ key: "teil", label: "Abschnitt" }, { key: "was", label: "Angabe" }, { key: "wert", label: "Anzahl" }]);
+}
+
+// ===========================================================================
+// Protokoll: was die Administratoren im Verzeichnis geändert haben
+// ===========================================================================
+
+async function renderAdminprotokoll(el) {
+  el.innerHTML = ladeBox(darfRollenVerwalten() ? "Neue Änderungen werden aus Entra übernommen …" : "Protokoll wird gelesen …");
+  let sicherung = null, sicherungFehler = null;
+  if (darfRollenVerwalten()) {
+    try { sicherung = await Pim.sichereAdminprotokoll(); } catch (e) { sicherungFehler = e; }
+  }
+  Store.invalidate("adminprotokoll");
+  const alle = await Store.loadOderLeer("adminprotokoll");
+  const listeFehlt = Store.fehlendeListen.has(CC_LISTS.adminprotokoll);
+  const alphabetisch = (a, b) => a.localeCompare(b, "de");
+  const konten = [...new Set(alle.map(a => a.Konto).filter(Boolean))].sort(alphabetisch);
+  const kategorien = [...new Set(alle.map(a => a.Kategorie).filter(Boolean))].sort(alphabetisch);
+  const aelteste = alle.reduce((m, a) => (a.Zeit && (!m || a.Zeit < m) ? a.Zeit : m), "");
+  const tag = d => d.toISOString().slice(0, 10);
+  const option = (wert, text) => `<option value="${esc(wert)}">${esc(text === undefined ? wert : text)}</option>`;
+
+  el.innerHTML = `
+    ${listeFehlt ? hinweisBox(`Die Liste <strong>${esc(CC_LISTS.adminprotokoll)}</strong> fehlt noch. Unter Einstellungen
+      „Listen prüfen / anlegen“ wird sie erstellt. Bis dahin wird nichts gesichert.`, "warn") : ""}
+    ${sicherungFehler ? fehlerBox(sicherungFehler, "das Entra-Verzeichnisprotokoll") : ""}
+    ${sicherung && sicherung.neu ? hinweisBox(`${sicherung.neu} neue Ereignisse aus Entra übernommen (${sicherung.konten} Konten mit Admin-Rollen geprüft).`, "info") : ""}
+    <p class="hint">Änderungen im Entra-Verzeichnis, die Konten mit Admin-Rollen ausgelöst haben, etwa Rollen zuweisen,
+      Konten ändern oder Richtlinien anpassen. Entra hält sie nur 30 Tage, hier bleiben sie erhalten. Gesichert wird beim
+      Öffnen dieser Ansicht und täglich durch den Cron. Es steht nur drin, wer wann was an welchem Objekt geändert hat:
+      keine Anmeldungen, keine IP-Adressen, keine Inhalte, keine reinen Lesezugriffe. Die Liste enthält Angaben zu einzelnen
+      Administratoren, ihr Zugriff gehört auf zentrale IT, CISO und Revision beschränkt.</p>
+    <div class="form-grid">
+      <label>Von<input type="date" id="apVon" value="${tag(new Date(Date.now() - 30 * 86400000))}"></label>
+      <label>Bis<input type="date" id="apBis" value="${tag(new Date())}"></label>
+      <label>Konto<select id="apKonto">${option("", "alle")}${konten.map(k => option(k)).join("")}</select></label>
+      <label>Kategorie<select id="apKategorie">${option("", "alle")}${kategorien.map(k => option(k)).join("")}</select></label>
+      <label class="span2">Suche<input type="text" id="apSuche" placeholder="Aktivität oder Objekt, z. B. role, Administrator, Gruppenname"></label>
+    </div>
+    <p><label class="checkline"><input type="checkbox" id="apFehler"> nur Fehlgeschlagene anzeigen</label></p>
+    <div id="apErgebnis"></div>`;
+
+  const spalten = [
+    { key: "Zeit", label: "Zeit", render: a => fmtDatumZeit(a.Zeit) },
+    { key: "Konto", label: "Konto" },
+    { key: "Aktivitaet", label: "Aktivität" },
+    { key: "Ziel", label: "Betroffene Objekte" },
+    { key: "Kategorie", label: "Kategorie" },
+    { key: "Ergebnis", label: "Ergebnis", render: a => a.Ergebnis === "success" ? statusBadge("Erfolgt")
+      : `<span class="status st-red"${a.Hinweis ? ` title="${esc(a.Hinweis)}"` : ""}>${esc(a.Ergebnis || "unbekannt")}</span>` }
+  ];
+  const csvSpalten = [
+    { key: "Zeit", label: "Zeit (UTC)" }, { key: "Konto", label: "Konto" }, { key: "Kategorie", label: "Kategorie" },
+    { key: "Aktivitaet", label: "Aktivität" }, { key: "Ziel", label: "Betroffene Objekte" }, { key: "Dienst", label: "Dienst" },
+    { key: "Ergebnis", label: "Ergebnis" }, { key: "Hinweis", label: "Grund bei Fehlschlag" }, { key: "Title", label: "Ereignis-ID" }
+  ];
+  const MAX = 300;
+
+  const zeige = () => {
+    const von = document.getElementById("apVon").value, bis = document.getElementById("apBis").value;
+    const konto = document.getElementById("apKonto").value, kat = document.getElementById("apKategorie").value;
+    const suche = document.getElementById("apSuche").value.trim().toLowerCase();
+    const nurFehler = document.getElementById("apFehler").checked;
+    const treffer = alle.filter(a => {
+      const t = String(a.Zeit || "").slice(0, 10);
+      if (von && t < von) return false;
+      if (bis && t > bis) return false;
+      if (konto && a.Konto !== konto) return false;
+      if (kat && a.Kategorie !== kat) return false;
+      if (nurFehler && a.Ergebnis === "success") return false;
+      return !suche || [a.Aktivitaet, a.Ziel, a.Konto, a.Kategorie, a.Dienst].some(x => String(x || "").toLowerCase().includes(suche));
+    });
+    const jeKonto = {};
+    treffer.forEach(a => {
+      const e = jeKonto[a.Konto] = jeKonto[a.Konto] || { konto: a.Konto, anzahl: 0, zuletzt: "" };
+      e.anzahl++;
+      if (a.Zeit > e.zuletzt) e.zuletzt = a.Zeit;
+    });
+    const wer = Object.values(jeKonto).sort((x, y) => y.anzahl - x.anzahl || alphabetisch(x.konto, y.konto));
+    const fehlgeschlagen = treffer.filter(a => a.Ergebnis && a.Ergebnis !== "success").length;
+    document.getElementById("apErgebnis").innerHTML = `
+      <div class="stat-row">
+        ${kachel("Ereignisse", treffer.length, "im gewählten Zeitraum und Filter")}
+        ${kachel("Konten", wer.length, "mit Änderungen")}
+        ${kachel("Fehlgeschlagen", fehlgeschlagen, "Änderung nicht ausgeführt")}
+        ${kachel("Gesichert seit", aelteste ? fmtDatum(aelteste) : "–", `insgesamt ${alle.length} Ereignisse`)}
+      </div>
+      <h3>Wer hat geändert</h3>
+      ${tabelleHtml(wer, [
+        { key: "konto", label: "Konto" }, { key: "anzahl", label: "Änderungen" },
+        { key: "zuletzt", label: "zuletzt", render: x => fmtDatumZeit(x.zuletzt) }
+      ], { leer: "Keine Ereignisse." })}
+      <h3 class="abschnitt">Ereignisse</h3>
+      ${tabelleHtml(treffer.slice(0, MAX), spalten, { leer: alle.length ? "Keine Ereignisse zu diesem Filter." : "Noch nichts gesichert. Entra liefert Ereignisse der letzten 30 Tage, sobald die Liste da ist." })}
+      ${treffer.length > MAX ? `<p class="muted">Die neuesten ${MAX} von ${treffer.length} Ereignissen. Der CSV-Export enthält alle.</p>` : ""}
+      <div class="btn-reihe no-print"><button class="btn-csv" id="btnApCsv"${treffer.length ? "" : " disabled"}>CSV</button></div>`;
+    document.getElementById("btnApCsv").onclick = () => csvExport(`Admin-Protokoll_${tag(new Date())}.csv`, treffer, csvSpalten);
+  };
+  ["apVon", "apBis", "apKonto", "apKategorie", "apFehler"].forEach(id => { document.getElementById(id).onchange = zeige; });
+  document.getElementById("apSuche").oninput = zeige;
+  zeige();
 }
 
 // ===========================================================================

@@ -373,6 +373,20 @@
       Begruendung: i % 9 === 8 ? "Kurz nachsehen" : `[${zweck}] Beispielaktivierung ${i}`, Ticket: "", Status: i % 11 === 5 ? "Denied" : "Provisioned"
     };
   });
+  const protokollBeispiele = [
+    ["RoleManagement", "Add member to role completed (PIM activation)", "Exchange-Administrator (Role)"],
+    ["UserManagement", "Update user", "erika.muster@dihag.com (User)"],
+    ["GroupManagement", "Add member to group", "Vertrieb (Group); max.muster@dihag.com (User)"],
+    ["Policy", "Update conditional access policy", "MFA für alle Benutzer (Policy)"],
+    ["UserManagement", "Reset password (by admin)", "max.muster@dihag.com (User)"],
+    ["ApplicationManagement", "Add service principal", "Demo-App (ServicePrincipal)"]
+  ];
+  daten[CC_LISTS.adminprotokoll] = zufall(40, i => {
+    const [kategorie, aktivitaet, ziel] = protokollBeispiele[i % protokollBeispiele.length];
+    return { id: neueId(), Title: "demo-ereignis-" + i, Zeit: isoTage(-i * 0.7), Konto: ["it@dihag.com", "erika.muster@dihag.com", "datenschutz@dihag.com"][i % 3],
+      Kategorie: kategorie, Aktivitaet: aktivitaet, Dienst: kategorie === "RoleManagement" ? "PIM" : "Core Directory", Ziel: ziel,
+      Ergebnis: i % 13 === 7 ? "failure" : "success", Hinweis: i % 13 === 7 ? "Beispiel für einen Fehlschlag" : "" };
+  });
   const offeneGenehmigungen = [{ id: "pa1", approvalId: "ap1", rolleId: ROLLE.ca, rolle: "Administrator für bedingten Zugriff",
     wer: "it@dihag.com", zeit: isoTage(-0.1), begruendung: "[Administration und technischer Support] Ausnahme für Scanner-Konto anlegen", dauer: "PT2H" }];
 
@@ -464,6 +478,7 @@
     zuGenehmigen: async () => offeneGenehmigungen,
     entscheide: async antrag => { offeneGenehmigungen.splice(offeneGenehmigungen.indexOf(antrag), 1); toast("Demo-Modus: Entscheidung nicht an Entra ID gesendet."); },
     aktivierungenAusPim: async () => demoAktivierungen.map(a => ({ ...a })),
+    sichereAdminprotokoll: async () => ({ neu: 0, konten: 3 }),
     technischeIdentitaeten: async () => demoApps
   });
 

@@ -79,7 +79,7 @@ App öffnen → **Einstellungen → „Listen prüfen / anlegen“**. Angelegt w
 
 `Compliance_VVT`, `Compliance_TOM`, `Compliance_AVV`, `Compliance_Anfragen`,
 `Compliance_M365Nachweise`, `Compliance_Rollenregister`, `Compliance_PIMAktivierungen`,
-`Compliance_Konfiguration` sowie die Dokumentbibliothek `Compliance_Nachweise`.
+`Compliance_Adminprotokoll`, `Compliance_Konfiguration` sowie die Dokumentbibliothek `Compliance_Nachweise`.
 
 Kommt mit einem Update eine neue Liste hinzu, zeigt das Dashboard einen Hinweis, bis sie angelegt
 ist. Die übrigen Bereiche arbeiten bis dahin normal weiter.
@@ -91,8 +91,9 @@ ist. Die übrigen Bereiche arbeiten bis dahin normal weiter.
 
 > **Datenschutz der Listen:** `Compliance_Anfragen` enthält personenbezogene Daten. Ihre Berechtigung
 > sollte auf DSB und Compliance-Kreis beschränkt werden (SharePoint → Listeneinstellungen →
-> Berechtigungen, Vererbung unterbrechen). Gleiches gilt für `Compliance_Rollenregister` und
-> `Compliance_PIMAktivierungen` (Angaben zu Administratoren): Zugriff für zentrale IT und Compliance.
+> Berechtigungen, Vererbung unterbrechen). Gleiches gilt für `Compliance_Rollenregister`,
+> `Compliance_PIMAktivierungen` und `Compliance_Adminprotokoll` (Angaben zu einzelnen Administratoren):
+> Zugriff für zentrale IT, CISO und Revision.
 
 Die Spalten stammen aus `js/schema.js`. Wird das Schema erweitert, legt derselbe Knopf die
 fehlenden Spalten nach; vorhandene Daten bleiben erhalten.
@@ -156,6 +157,16 @@ Abweichungen, aber keine Namen. Weil PIM Aktivierungen nur etwa 30 Tage vorhält
 Cockpit sie in `Compliance_PIMAktivierungen`, beim Öffnen der Ansicht und täglich über den Cron
 (Anwendungsberechtigung `RoleAssignmentSchedule.Read.Directory` für die Cron-App).
 
+**Protokoll der Administratoren:** Admin-Rollen → „Protokoll“. Es zeigt, welche Änderungen Konten mit Admin-Rollen
+im Entra-Verzeichnis ausgelöst haben (Rollen zuweisen, Konten und Gruppen ändern, Richtlinien anpassen), mit
+Zeit, Konto, Aktivität und betroffenem Objekt. Filter nach Zeitraum, Konto, Kategorie und Stichwort, CSV-Export.
+Entra hält das Verzeichnisprotokoll nur 30 Tage, deshalb sichert das Cockpit es in `Compliance_Adminprotokoll`,
+beim Öffnen der Ansicht und täglich über den Cron (Anwendungsberechtigung `AuditLog.Read.All` für die Cron-App,
+in der App die delegierte Berechtigung `AuditLog.Read.All`). Gesichert werden keine Anmeldungen, keine
+IP-Adressen, keine geänderten Werte und keine reinen Lesezugriffe. Als Administrator gilt, wer eine Rolle hält
+oder in den letzten 30 Tagen über PIM aktiviert hat. Offen ist die Aufbewahrungsdauer: Das Cockpit löscht nichts.
+Änderungen außerhalb von Entra (Exchange-Verwaltung, SharePoint-Verwaltung, Purview) stehen nicht darin.
+
 ## 4. Rollen
 
 | Rolle | Rechte |
@@ -213,7 +224,7 @@ GitHub Actions ruft täglich `cron/compliance_cron.py` auf (App-only, Client-Cre
 Benötigt werden die Repository-Secrets `CC_TENANT_ID`, `CC_CLIENT_ID`, `CC_CLIENT_SECRET`
 der App-Registrierung **„DIHAG Cron-Job"** (`089bf9ad-2d9a-4cbc-b85d-88b4484af0bb`) mit den
 Anwendungsberechtigungen `Sites.ReadWrite.All` (oder `Sites.Selected` + Grant auf `/sites/IT`)
-und `Mail.Send`, für die Schritte 4 und 5 zusätzlich `RoleAssignmentSchedule.Read.Directory`.
+und `Mail.Send`, für die Schritte 4 und 5 zusätzlich `RoleAssignmentSchedule.Read.Directory`, für Schritt 6 `AuditLog.Read.All`.
 Schritt 5 meldet dem Verantwortlichen (Anlage 3 § 11), wenn bei einer Admin-Rolle die Höchstzahl überschritten ist.
 Details: [cron/README.md](cron/README.md).
 
@@ -224,6 +235,9 @@ Der Lauf erledigt:
 3. montags: Datenschutz-Wochenbericht an DSB, CISO und Administratoren
 4. PIM-Aktivierungen nach `Compliance_PIMAktivierungen` sichern (für die KBR-Übersicht, läuft auch
    bei abgeschalteten Erinnerungen)
+5. Höchstzahlen der Admin-Rollen prüfen, bei Überschreitung Mail an den Verantwortlichen
+6. Änderungen der Administratoren nach `Compliance_Adminprotokoll` sichern (läuft auch bei
+   abgeschalteten Erinnerungen, keine Mail)
 
 Jede Mail verlinkt direkt auf den betroffenen Eintrag. Erinnerungen zu Risiken, Maßnahmen und
 Vorfällen verschickt der Cron des RMS.

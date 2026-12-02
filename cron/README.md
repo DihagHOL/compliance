@@ -13,6 +13,7 @@ und der Wochenbericht.
 | 3 | montags: Datenschutz-Wochenbericht mit Anfragen, fälligen Prüfungen und TOM | DSB, CISO, Administratoren |
 | 4 | täglich: PIM-Aktivierungen nach `Compliance_PIMAktivierungen` sichern (Anlage 3 § 9) | keine Mail |
 | 5 | täglich: Höchstzahlen der Admin-Rollen prüfen (Anlage 3 § 11); Mail nur, wenn sich eine Überschreitung neu ergibt oder ändert | Verantwortlicher aus den Einstellungen („Rollen- und Berechtigungskonzept“), sonst CISO |
+| 6 | täglich: Änderungen von Konten mit Admin-Rollen aus dem Entra-Verzeichnisprotokoll nach `Compliance_Adminprotokoll` sichern | keine Mail |
 
 Schritt 4 läuft auch, wenn die Erinnerungen in der App abgeschaltet sind. PIM hält Aktivierungen nur
 etwa 30 Tage vor; ohne diese Sicherung fehlen der Quartalsübersicht für den KBR Daten, sobald niemand
@@ -26,6 +27,14 @@ Aktivitätsdaten. Der zuletzt gemeldete Stand liegt in `Compliance_Konfiguration
 `PimHoechstzahlen`, damit keine tägliche Mail entsteht. Kann der Cron die Konten nicht lesen, wird nichts gemeldet
 und der Lauf schreibt einen Hinweis ins Protokoll. Schritt 5 gehört zu den Erinnerungen und entfällt, wenn sie
 abgeschaltet sind.
+
+Schritt 6 liest je Konto mit Admin-Rolle (gerade wirksame Zuweisung oder PIM-Aktivierung in den letzten 30 Tagen)
+die Ereignisse des Entra-Verzeichnisprotokolls, ein neues Konto ab 30 Tagen, ein bekanntes ab seinem jüngsten
+gesicherten Eintrag minus zwei Tage. Doppelte erkennt er an der Ereignis-ID. Gespeichert werden Zeit, Konto, Kategorie,
+Aktivität, Dienst, betroffene Objekte und Ergebnis, nicht aber IP-Adresse, geänderte Werte oder Anmeldungen.
+Ereignisse ohne Benutzerangabe (Dienste, die im Namen eines Kontos lesen) werden übersprungen. Schritt 6 läuft auch,
+wenn die Erinnerungen abgeschaltet sind. Ohne die Anwendungsberechtigung `AuditLog.Read.All` oder ohne die Liste
+wird er mit Hinweis im Protokoll übersprungen. Gelöscht wird nichts.
 
 Risiken, Maßnahmen und Vorfälle erinnert der Cron des RMS (`richtlinienmanagementsystem/scripts/erinnerungen.mjs`).
 
@@ -48,6 +57,7 @@ Anwendungsberechtigungen (Admin-Zustimmung erforderlich):
 * `Sites.ReadWrite.All` – oder besser `Sites.Selected` mit `write`-Grant auf `/sites/IT`
 * `Mail.Send` – empfohlen über eine Application Access Policy in Exchange Online auf das
   Postfach `administrator@dihag.com` beschränken
+* `AuditLog.Read.All` – nur lesend, für Schritt 6 (Admin-Protokoll). Fehlt sie, wird der Schritt mit Hinweis übersprungen.
 * `RoleAssignmentSchedule.Read.Directory` – nur lesend, für die Schritte 4 und 5. Fehlt sie, werden die
   Schritte mit Hinweis übersprungen. Schritt 5 braucht zusätzlich das Lesen der Konten (`$expand=principal`);
   genügt die Berechtigung dafür nicht, steht das im Protokoll und es wird nichts gemeldet.

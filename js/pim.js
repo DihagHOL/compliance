@@ -543,14 +543,17 @@ const Pim = {
 
   // PIM hält die Aktivierungen nur etwa 30 Tage vor. Für die Quartalsübersicht
   // an den KBR (Anlage 3 § 9) werden sie in Compliance_PIMAktivierungen gesichert.
-  async aktivierungenAusPim() {
-    let d;
+  async _antraegeAusPim() {
     try {
-      d = await graphFetchAll("/roleManagement/directory/roleAssignmentScheduleRequests?$expand=principal", { scopes: CC_SCOPES.rollen }, 3000);
+      return await graphFetchAll("/roleManagement/directory/roleAssignmentScheduleRequests?$expand=principal", { scopes: CC_SCOPES.rollen }, 3000);
     } catch (e) {
       if (e.name === "BerechtigungFehlt" || e.status === 401 || e.status === 403) throw e;
-      d = await graphFetchAll("/roleManagement/directory/roleAssignmentScheduleRequests", { scopes: CC_SCOPES.rollen }, 3000);
+      return graphFetchAll("/roleManagement/directory/roleAssignmentScheduleRequests", { scopes: CC_SCOPES.rollen }, 3000);
     }
+  },
+
+  async aktivierungenAusPim() {
+    const d = await this._antraegeAusPim();
     return d.filter(x => x.action === "selfActivate").map(x => ({
       Title: x.id,
       Rolle: (anlage3Rolle(x.roleDefinitionId) || {}).name || x.roleDefinitionId,
@@ -577,8 +580,77 @@ const Pim = {
       else if (alt.Status !== x.Status) { await Store.save("aktivierungen", alt.id, { Status: x.Status }); a++; }
     });
     return { neu: n, aktualisiert: a };
+  },
+
+  // ------------------------------------------------------- Admin-Protokoll ---
+
+  // Konten, die im Verzeichnis als Administrator handeln: alle Personen mit einer Rolle
+  // (berechtigt, aktiv oder dauerhaft, auch über Gruppen) und alle, die eine Rolle in
+  // den letzten 30 Tagen über PIM aktiviert haben. Ergebnis: { principalId: Konto }.
+  async adminKonten() {
+    const [stand, antraege] = await Promise.all([this.lade(), this._antraegeAusPim().catch(() => [])]);
+    const out = {};
+    stand.zeilen.forEach(z => { if (z.principalTyp === "user" && z.principalId) out[z.principalId] = z.konto || z.principalId; });
+    antraege.filter(x => x.action === "selfActivate" && x.principalId && !out[x.principalId]).forEach(x => {
+      out[x.principalId] = x.principal ? (x.principal.userPrincipalName || x.principal.displayName || x.principalId) : x.principalId;
+    });
+    return out;
+  },
+
+  // Entra hält das Verzeichnisprotokoll nur 30 Tage. Hier werden die Änderungen der
+  // Administratoren in Compliance_Adminprotokoll gesichert, je Konto ab dem jüngsten
+  // gesicherten Eintrag (zwei Tage Überlappung gegen verspätete Ereignisse).
+  async sichereAdminprotokoll() {
+    const vorhanden = await Store.loadOderLeer("adminprotokoll");
+    if (Store.fehlendeListen.has(CC_LISTS.adminprotokoll)) return { neu: 0, konten: 0, listeFehlt: true };
+    const konten = await this.adminKonten();
+    const titel = new Set(vorhanden.map(v => v.Title));
+    const juengste = {};
+    vorhanden.forEach(v => {
+      const k = String(v.Konto || "").toLowerCase();
+      if (v.Zeit && v.Zeit > (juengste[k] || "")) juengste[k] = v.Zeit;
+    });
+    const tag = 86400000, neu = [];
+    await parallelAbarbeiten(Object.entries(konten), 4, async ([id, konto]) => {
+      const letzte = juengste[String(konto).toLowerCase()];
+      const seit = new Date(Math.max(Date.now() - 30 * tag, letzte ? Date.parse(letzte) - 2 * tag : 0)).toISOString();
+      const filter = encodeURIComponent(`initiatedBy/user/id eq '${id}' and activityDateTime ge ${seit}`);
+      const d = await graphFetchAll(`/auditLogs/directoryAudits?$filter=${filter}&$top=500`, { scopes: CC_SCOPES.entraAudit }, 5000);
+      d.forEach(a => {
+        const zeile = titel.has(a.id) ? null : adminprotokollZeile(a, konto);
+        if (zeile) { titel.add(a.id); neu.push(zeile); }
+      });
+    });
+    await parallelAbarbeiten(neu, 3, x => Store.save("adminprotokoll", null, x));
+    return { neu: neu.length, konten: Object.keys(konten).length };
   }
 };
+
+// Ein Ereignis des Verzeichnisprotokolls als Zeile der Liste. Ohne IP-Adresse und ohne
+// geänderte Werte; Verzeichnis-, Anfrage- und leere Ziele sind Rauschen. Ereignisse ohne
+// Benutzerangabe (Dienste, die im Namen eines Kontos lesen) liefern null.
+function adminprotokollZeile(a, konto) {
+  const u = (a.initiatedBy && a.initiatedBy.user) || {};
+  if (!u.id && !u.userPrincipalName) return null;
+  const ziele = [];
+  (a.targetResources || []).forEach(t => {
+    const name = t.displayName || t.userPrincipalName || "";
+    if (!name || /^(Directory|Other|Request)$/i.test(t.type || "")) return;
+    const s = t.type ? `${name} (${t.type})` : name;
+    if (!ziele.includes(s)) ziele.push(s);
+  });
+  return {
+    Title: a.id,
+    Zeit: a.activityDateTime || "",
+    Konto: u.userPrincipalName || konto || u.displayName || u.id || "",
+    Kategorie: a.category || "",
+    Aktivitaet: a.activityDisplayName || "",
+    Dienst: a.loggedByService || "",
+    Ziel: ziele.slice(0, 4).join("; ").slice(0, 250),
+    Ergebnis: a.result || "",
+    Hinweis: String(a.resultReason || "").slice(0, 250)
+  };
+}
 
 // Eine Zeile je Instanz, vereinheitlicht.
 function zuweisungAus(inst, typ) {

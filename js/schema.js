@@ -220,6 +220,32 @@ const CC_SCHEMA = {
       { name: "Ticket",      label: "Ticket", type: "text" },
       { name: "Status",      label: "Status", type: "text" }
     ]
+  },
+
+  // Gesichertes Protokoll der Änderungen, die Konten mit Admin-Rollen im Entra-Verzeichnis
+  // ausgelöst haben. Entra hält das Verzeichnisprotokoll nur 30 Tage; der Cron und die
+  // Ansicht „Protokoll“ übernehmen es hierher. Je Eintrag ein Ereignis, Title = Ereignis-ID.
+  // Enthält Angaben zu einzelnen Administratoren: Liste auf zentrale IT, CISO und Revision beschränken.
+  adminprotokoll: {
+    list: CC_LISTS.adminprotokoll,
+    label: "Admin-Protokoll",
+    singular: "Ereignis",
+    titelLabel: "Ereignis-ID",
+    nurBeiBedarf: true,
+    nurFuer: () => !!(Store.rolle.admin || Store.rolle.ciso || Store.rolle.auditor),
+    sort: (a, b) => (b.Zeit || "").localeCompare(a.Zeit || ""),
+    tabelle: ["Zeit", "Konto", "Aktivitaet", "Ziel", "Ergebnis"],
+    felder: [
+      { name: "Title",      label: "Ereignis-ID", type: "text", required: true, readonly: true },
+      { name: "Zeit",       label: "Zeitpunkt (ISO)", type: "text", readonly: true },
+      { name: "Konto",      label: "Konto, das die Änderung ausgelöst hat", kurz: "Konto", type: "text" },
+      { name: "Kategorie",  label: "Kategorie", type: "text" },
+      { name: "Aktivitaet", label: "Aktivität", type: "text" },
+      { name: "Dienst",     label: "Protokollierender Dienst", type: "text" },
+      { name: "Ziel",       label: "Betroffene Objekte", type: "text" },
+      { name: "Ergebnis",   label: "Ergebnis", type: "text" },
+      { name: "Hinweis",    label: "Grund bei Fehlschlag", type: "text" }
+    ]
   }
 };
 

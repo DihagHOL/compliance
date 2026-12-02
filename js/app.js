@@ -258,7 +258,7 @@ async function renderEinstellungen(el) {
             <code>${esc(CC_CONFIG.sitePath)}</code> Listen verwalten darf.`, "warn")
         : "") + hinweisBox(`Angelegt werden alle Governance-Listen, die Konfigurationsliste und die
         Dokumentbibliothek <strong>${esc(CC_CONFIG.nachweiseLibrary)}</strong> für Nachweisdateien.
-        <strong>${esc(CC_LISTS.rollenregister)}</strong> und <strong>${esc(CC_LISTS.aktivierungen)}</strong> enthalten Angaben zu
+        <strong>${esc(CC_LISTS.rollenregister)}</strong>, <strong>${esc(CC_LISTS.aktivierungen)}</strong> und <strong>${esc(CC_LISTS.adminprotokoll)}</strong> enthalten Angaben zu
         Administratoren: Berechtigung in SharePoint auf IT und Compliance beschränken.`, "info");
     } catch (e) {
       protokoll.innerHTML = fehlerBox(e, "Listen anlegen");

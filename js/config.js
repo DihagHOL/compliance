@@ -76,5 +76,6 @@ const CC_LISTS = {
   nachweise:  "Compliance_M365Nachweise",
   rollenregister: "Compliance_Rollenregister",
   aktivierungen:  "Compliance_PIMAktivierungen",
+  adminprotokoll: "Compliance_Adminprotokoll",
   konfig:     "Compliance_Konfiguration"
 };
