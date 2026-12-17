@@ -339,6 +339,45 @@ const Purview = {
     return { bericht, konten };
   },
 
+  // Wer 2FA verlangt: die Richtlinien für bedingten Zugriff samt Mitgliedern der
+  // darin genannten Gruppen und Verzeichnisrollen.
+  async mfaRichtlinien() {
+    const d = await graphFetch("/identity/conditionalAccess/policies?$top=200", { scopes: CC_SCOPES.richtlinien });
+    const policies = d.value || [];
+    const gruppen = {}, rollen = {};
+    const ids = [...new Set(policies.filter(p => p.state === "enabled").flatMap(p => {
+      const u = (p.conditions || {}).users || {};
+      return [...(u.includeGroups || []), ...(u.excludeGroups || [])];
+    }))];
+    for (const g of ids) {
+      const m = await graphFetchAll(`/groups/${g}/transitiveMembers?$select=id&$top=999`, { scopes: CC_SCOPES.gruppen }, 50000);
+      gruppen[g] = new Set(m.map(x => x.id));
+    }
+    const r = await graphFetch("/directoryRoles?$expand=members($select=id)", { scopes: CC_SCOPES.rollen });
+    (r.value || []).forEach(x => { rollen[x.roleTemplateId] = new Set((x.members || []).map(m => m.id)); });
+    return { policies, gruppen, rollen };
+  },
+
+  // Die alte Einstellung „MFA je Benutzer“, bis zu 20 Konten je Aufruf ($batch).
+  // Gedrosselte Konten kommen in „nochmal“ zurück, „warte“ sind Sekunden.
+  async mfaJeBenutzer(ids) {
+    const r = await graphFetch("/$batch", { version: "beta", scopes: CC_SCOPES.richtlinien, method: "POST",
+      body: JSON.stringify({ requests: ids.map((id, i) => ({ id: String(i), method: "GET", url: `/users/${id}/authentication/requirements` })) }) });
+    const status = {}, nochmal = [];
+    let warte = 0;
+    (r.responses || []).forEach(x => {
+      const id = ids[Number(x.id)];
+      if (x.status === 200) status[id] = x.body.perUserMfaState;
+      else if (x.status === 429) { nochmal.push(id); warte = Math.max(warte, Number((x.headers || {})["Retry-After"]) || 10); }
+      else if (x.status === 401 || x.status === 403) {
+        const e = new Error("Die Einstellung je Benutzer ist mit diesem Konto nicht lesbar.");
+        e.status = x.status;
+        throw e;
+      } else status[id] = "unbekannt";
+    });
+    return { status, nochmal, warte };
+  },
+
   async geraeteKonformitaet() {
     const d = await graphFetch("/deviceManagement/managedDevices?$select=deviceName,complianceState,operatingSystem,userPrincipalName,lastSyncDateTime&$top=500",
       { scopes: CC_SCOPES.geraete });

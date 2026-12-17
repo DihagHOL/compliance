@@ -197,6 +197,8 @@ input[readonly], input:disabled, select:disabled, textarea:disabled { background
 .stat-laden .stat-num { color: var(--lichtblau); }
 .stat-fehlt { opacity: .6; }
 .stat-tile.warn .stat-num { color: var(--red); }
+/* 2FA: Die Kachel „verlangt“ wird nachgeladen, ihr Rahmen zählt nicht zum Layout. */
+.mfa-kachel { display: contents; }
 /* 2FA: Zeilen ohne Klickaktion sehen nicht anklickbar aus. */
 .mfa-liste .row-click { cursor: default; }
 

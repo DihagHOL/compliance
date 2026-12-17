@@ -280,6 +280,13 @@
       { name: "Intune-Administrator", beschreibung: "", mitglieder: ["it@dihag.com"] }
     ],
     benutzerStatistik: async () => ({ gesamt: 348, gaeste: 27, deaktiviert: 41 }),
+    mfaRichtlinien: async () => ({
+      policies: [{ state: "enabled", grantControls: { operator: "OR", builtInControls: ["mfa"] },
+        conditions: { applications: { includeApplications: ["All"] }, users: { includeGroups: ["demo-2fa"] }, clientAppTypes: ["all"] } }],
+      gruppen: { "demo-2fa": new Set(["p0", "p3", "p5"]) }, rollen: {}
+    }),
+    mfaJeBenutzer: async ids => ({ nochmal: [], warte: 0,
+      status: Object.fromEntries(ids.map(id => [id, Number(id.slice(1)) % 8 < 2 ? "enforced" : "disabled"])) }),
     mfaRegistrierung: async () => {
       const domaenen = ["dihag.com", "werk-a.example", "werk-b.example"];
       const muster = [["microsoftAuthenticatorPush", "softwareOneTimePasscode"], ["mobilePhone"], [],
