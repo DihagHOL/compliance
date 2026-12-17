@@ -195,7 +195,8 @@ function mfaPflichtLaden(stand) {
       try { r = await Purview.mfaJeBenutzer(teil); }
       catch (e) { if (e.status !== 429) throw e; await pause(15000); continue; }
       Object.assign(p.jeBenutzer, r.status);
-      offen = offen.slice(teil.length).concat(r.nochmal);
+      // Gedrosselte zuerst wiederholen, sonst rutschen Personen hinter alle übrigen Konten.
+      offen = r.nochmal.concat(offen.slice(teil.length));
       p.fertig = p.gesamt - offen.length;
       if (++runden % 3 === 0 && p.melden) p.melden();
       if (r.warte) await pause(r.warte * 1000);
