@@ -29,6 +29,7 @@
   <link rel="preload" as="script" href="js/arbeit.js?v=f4c2551e">
   <link rel="preload" as="script" href="js/anfragen.js?v=f4c2551e">
   <link rel="preload" as="script" href="js/rollen.js?v=f4c2551e">
+  <link rel="preload" as="script" href="js/mfa.js?v=f4c2551e">
   <link rel="preload" as="script" href="js/demo.js?v=f4c2551e">
   <link rel="preload" as="script" href="js/app.js?v=f4c2551e">
   <link rel="preload" as="font" type="font/woff2" href="assets/fonts/exo-latin.woff2" crossorigin>
@@ -67,6 +68,7 @@
       <button class="nav-btn active" data-view="dashboard">Dashboard</button>
       <button class="nav-btn" data-view="purview">Microsoft 365</button>
       <button class="nav-btn" data-view="rollen">Admin-Rollen</button>
+      <button class="nav-btn" data-view="mfa">2FA</button>
       <button class="nav-btn" data-view="nachweise">M365-Nachweise</button>
       <button class="nav-btn" data-view="datenschutz">Datenschutz</button>
       <button class="nav-btn" data-view="berichte">Berichte</button>
@@ -81,6 +83,7 @@
     <section id="view-dashboard" class="view active"></section>
     <section id="view-purview" class="view"></section>
     <section id="view-rollen" class="view"></section>
+    <section id="view-mfa" class="view"></section>
     <section id="view-nachweise" class="view"></section>
     <section id="view-datenschutz" class="view"></section>
     <section id="view-berichte" class="view"></section>
@@ -151,9 +154,16 @@
            Dazu kommen die Prüfprotokolle: Zugriffe der Administratoren auf fremde Postfächer und OneDrives sowie ihre
            Exchange-, SharePoint- und Compliance-Verwaltung, je Tag zusammengefasst.</p>
 
+        <h3>2FA</h3>
+        <p>Wer hat welches zweite Anmeldeverfahren registriert: Zahlen je Gesellschaft und Verfahren, darunter die
+           Liste je Konto mit Filtern und CSV-Export. Als Person zählt ein aktives Mitglied mit Lizenz. Die Angaben
+           kommen beim Öffnen aus Entra ID und werden nicht gespeichert; als Nachweis zu A.8.5 sichert das Cockpit
+           nur Zahlen ohne Namen. Zum Lesen braucht das eigene Konto eine Entra-Rolle wie Berichtleser,
+           Sicherheitsleser oder Globaler Leser.</p>
+
         <h3>M365-Nachweise</h3>
         <p>Alle 93 Controls des Anhangs A mit ihrem Stand aus der SoA des RMS. Für 38 davon gibt es ein
-           Live-Signal aus Microsoft 365, etwa die aktiven Richtlinien für bedingten Zugriff bei „Sichere
+           Live-Signal aus Microsoft 365, etwa die 2FA-Registrierung bei „Sichere
            Authentifizierung“. Den Wert sichern Sie mit Stichtag, einzeln oder für alle auf einmal; er erscheint
            dann in der SoA im RMS. Dateien wie Screenshots oder Protokolle legen Sie im Control ab (Bibliothek
            <em>Compliance_Nachweise</em>).</p>
@@ -237,6 +247,7 @@
   <script src="js/arbeit.js?v=f4c2551e"></script>
   <script src="js/anfragen.js?v=f4c2551e"></script>
   <script src="js/rollen.js?v=f4c2551e"></script>
+  <script src="js/mfa.js?v=f4c2551e"></script>
   <script src="js/demo.js?v=f4c2551e"></script>
   <script src="js/app.js?v=f4c2551e"></script>
 </body>

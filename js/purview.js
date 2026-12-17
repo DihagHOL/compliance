@@ -329,6 +329,16 @@ const Purview = {
     };
   },
 
+  // 2FA je Konto: Registrierungsbericht (Entra ID P1) und dazu die Kontodaten
+  // (gesperrt, Gast, Lizenz). Ausgewertet wird in mfa.js.
+  async mfaRegistrierung() {
+    const bericht = await graphFetchAll("/reports/authenticationMethods/userRegistrationDetails?$top=999",
+      { scopes: CC_SCOPES.entraAudit }, 50000);
+    const konten = await graphFetchAll("/users?$select=id,accountEnabled,userType,assignedLicenses&$top=999",
+      { scopes: CC_SCOPES.verzeichnis }, 50000);
+    return { bericht, konten };
+  },
+
   async geraeteKonformitaet() {
     const d = await graphFetch("/deviceManagement/managedDevices?$select=deviceName,complianceState,operatingSystem,userPrincipalName,lastSyncDateTime&$top=500",
       { scopes: CC_SCOPES.geraete });
@@ -400,6 +410,17 @@ const CC_SIGNALE = {
       const p = await Purview.conditionalAccessPolicies();
       const aktiv = p.filter(x => x.status === "enabled");
       return { text: `${aktiv.length} aktive Richtlinien für bedingten Zugriff (von ${p.length})`, daten: p };
+    } },
+  // Nur Zahlen: Der Text landet als Nachweis in SharePoint und in der SoA des RMS.
+  mfa: { label: CC_SIGNAL_LABELS.mfa, laden: async () => {
+      const { bericht, konten } = await Purview.mfaRegistrierung();
+      const k = mfaKennzahlen(mfaZeilen(bericht, konten).filter(z => z.person));
+      let text = mfaText(k);
+      try {
+        const p = await Purview.conditionalAccessPolicies();
+        text += `. ${p.filter(x => x.status === "enabled").length} aktive Richtlinien für bedingten Zugriff (von ${p.length})`;
+      } catch (e) { /* ohne Policy.Read.All bleibt es bei der Registrierung */ }
+      return { text, daten: k };
     } },
   benutzer: { label: CC_SIGNAL_LABELS.benutzer, laden: async () => {
       const s = await Purview.benutzerStatistik();

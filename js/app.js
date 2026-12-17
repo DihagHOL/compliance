@@ -6,6 +6,7 @@ const Ansichten = {
   dashboard:   { titel: "Dashboard", render: renderDashboard },
   purview:     { titel: "Microsoft 365", render: renderPurview },
   rollen:      { titel: "Admin-Rollen", render: renderRollen },
+  mfa:         { titel: "2FA", render: renderMfa },
   nachweise:   { titel: "M365-Nachweise", render: renderNachweise },
   datenschutz: { titel: "Datenschutz", render: renderDatenschutz },
   berichte:    { titel: "Berichte", render: renderBerichte },

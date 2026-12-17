@@ -54,8 +54,8 @@
         Beantwortet: tage(-98), Verantwortlich: "datenschutz@dihag.com", Status: "Abgeschlossen", Erinnert: "" })
     ],
     [CC_LISTS.nachweise]: [
-      { id: neueId(), Title: "A.8.5", Bezeichnung: "Sichere Authentifizierung", Signal: CC_SIGNAL_LABELS.ca,
-        Wert: "2 aktive Richtlinien für bedingten Zugriff (von 4)", Stand: tage(-40), Zeit: tage(-40) + "T09:00:00Z", ErfasstVon: "erika.muster@dihag.com" },
+      { id: neueId(), Title: "A.8.5", Bezeichnung: "Sichere Authentifizierung", Signal: CC_SIGNAL_LABELS.mfa,
+        Wert: "2FA registriert: 17 von 36 aktiven Personen mit Lizenz (47 %), 19 ohne", Stand: tage(-40), Zeit: tage(-40) + "T09:00:00Z", ErfasstVon: "erika.muster@dihag.com" },
       { id: neueId(), Title: "A.8.12", Bezeichnung: "Verhinderung von Datenlecks", Signal: CC_SIGNAL_LABELS.dlp,
         Wert: "5 DLP-Warnungen in Microsoft Purview", Stand: tage(-12), Zeit: tage(-12) + "T09:00:00Z", ErfasstVon: "erika.muster@dihag.com" },
       { id: neueId(), Title: "A.5.12", Bezeichnung: "Klassifizierung von Informationen", Signal: CC_SIGNAL_LABELS.labels,
@@ -280,6 +280,23 @@
       { name: "Intune-Administrator", beschreibung: "", mitglieder: ["it@dihag.com"] }
     ],
     benutzerStatistik: async () => ({ gesamt: 348, gaeste: 27, deaktiviert: 41 }),
+    mfaRegistrierung: async () => {
+      const domaenen = ["dihag.com", "werk-a.example", "werk-b.example"];
+      const muster = [["microsoftAuthenticatorPush", "softwareOneTimePasscode"], ["mobilePhone"], [],
+        ["windowsHelloForBusiness", "microsoftAuthenticatorPush"], [], ["passKeySynced"], [], ["mobilePhone", "email"]];
+      const standard = ["push", "sms", "none", "push", "none", "none", "none", "sms"];
+      const bericht = zufall(44, i => {
+        const m = muster[i % muster.length];
+        const gast = i >= 40;
+        return { id: "p" + i, userDisplayName: "Person " + (i + 1), userType: gast ? "guest" : "member",
+          userPrincipalName: gast ? "gast" + i + "_extern.example#EXT#@dihag.com" : "person" + (i + 1) + "@" + domaenen[i % 3],
+          isAdmin: i % 17 === 0, isMfaRegistered: m.length > 0, methodsRegistered: m,
+          userPreferredMethodForSecondaryAuthentication: standard[i % standard.length] };
+      });
+      const konten = bericht.map((r, i) => ({ id: r.id, accountEnabled: i % 11 !== 5,
+        assignedLicenses: i % 13 === 7 ? [] : [{ skuId: "demo" }] }));
+      return { bericht, konten };
+    },
     lizenzen: async () => ({ skus: ["SPE_E3"], informationProtection: ["RMS_S_ENTERPRISE", "MIP_S_CLP1"], priva: [] }),
     geraeteKonformitaet: async () => ({
       gesamt: 212, konform: 197, nichtKonform: 15,

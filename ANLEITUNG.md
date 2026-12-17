@@ -12,6 +12,7 @@ Richtlinienmanagementsystem (RMS, rms.dihag.de) angebunden:
 | Vorfälle und Datenpannen | RMS (Tickets + Bewertung, Fristen DSGVO/NIS2) | Verweis ins RMS |
 | Maßnahmen, Audits, Abweichungen | RMS (Register „Wirksamkeit“) | Kennzahlen, Arbeitsvorrat; aus M365-Warnungen wird eine Abweichung angelegt |
 | Microsoft 365 / Purview live | Cockpit | Warnungen, Protokolle, Bezeichnungen, eDiscovery, Identität, Geräte, Secure Score |
+| 2FA je Konto | Entra ID | Reiter „2FA“: wer welches Verfahren registriert hat; live gelesen, als Nachweis zu A.8.5 nur Zahlen. Lesen braucht Berichtleser, Sicherheitsleser oder Globaler Leser |
 | M365-Nachweise je Control | Cockpit (Liste `Compliance_M365Nachweise`) | Live-Wert sichern; die SoA im RMS zeigt ihn an |
 | VVT, TOM, AVV, Betroffenenanfragen | Cockpit | eigene Register |
 | Admin-Rollen und PIM (Anlage 3 der KBV) | Entra ID / PIM für die Zuweisungen, Cockpit für Rollenregister und Prüfung | Prüfung gegen die Anlage, Register, Umstellung, Aktivierungsregeln, KBR-Übersicht |

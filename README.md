@@ -15,6 +15,7 @@ M365-Nachweise je Annex-A-Control und die Datenschutz-Register.
 | **Dashboard** | ISMS-Kennzahlen aus dem RMS (SoA-Umsetzung, hohe Risiken, offene Maßnahmen und Abweichungen), Datenschutz, **Arbeitsvorrat** mit Fristen aus Datenschutz und RMS, Live-Kacheln aus M365 |
 | **Microsoft 365** | Sicherheits- und DLP-Warnungen (bearbeiten/schließen, **als Abweichung ins RMS**), Überwachungsprotokoll-Suche, Entra-Verzeichnisprotokoll, Vertraulichkeits- und Aufbewahrungsbezeichnungen, eDiscovery-Fälle, bedingter Zugriff, privilegierte Rollen, Geräte, Secure Score |
 | **Admin-Rollen** | PIM nach **Anlage 3 der KBV** (Rollen- und Berechtigungskonzept): Prüfung gegen zugelassene Rollen, PIM-Pflicht, Höchstzahlen, Notfallkonten und Externe; Rollenregister (§ 10) mit jährlicher Überprüfung; dauerhafte Zuweisungen mit einem Klick in PIM überführen; Hausstandard für Aktivierungsregeln prüfen und anwenden; eigene Rollen aktivieren, Anträge genehmigen; **technische Identitäten** (§ 6) mit Anwendungsberechtigungen, Eigentümern, Ablauf der Geheimnisse und letzter Anmeldung |
+| **2FA** | Wer welches zweite Anmeldeverfahren registriert hat (Registrierungsbericht aus Entra ID): Zahlen je Gesellschaft und Verfahren, Liste je Konto mit Filtern und CSV; je Person wird nichts gespeichert, zu A.8.5 nur Zahlen |
 | **M365-Nachweise** | Alle 93 Annex-A-Controls mit SoA-Stand aus dem RMS; für 38 davon Live-Wert aus M365, mit Stichtag sicherbar (einzeln oder alle); die SoA im RMS zeigt den jüngsten Nachweis |
 | **Datenschutz** | VVT (Art. 30), TOM (Art. 32), Auftragsverarbeiter (Art. 28), **Betroffenenanfragen** (Art. 15–21) mit Fristberechnung, Suchumfang aus dem VVT, eDiscovery-Fall und Antwortentwürfen; Datenpannen laufen über Ticket und RMS-Vorfälle |
 | **Berichte** | Datenschutzbericht (druck-/PDF-fähig), Nachweis-Snapshot aller M365-Signale und die Quartalsübersicht für den KBR nach Anlage 3 § 9 (ohne Namen); SoA und ISMS-Berichte im RMS |
@@ -49,6 +50,7 @@ js/purview.js         Microsoft-365-Abfragen und Signal-Definitionen
 js/rms.js             Anbindung an das RMS (lesen, Abweichung anlegen, Direktlinks)
 js/pim.js             Rollenkatalog Anlage 3, PIM-Schnittstellen, Prüfung gegen die Anlage
 js/views.js           Dashboard, Microsoft 365, Datenschutz, Berichte
+js/mfa.js             Reiter 2FA: Verfahren je Konto und Kennzahlen
 js/nachweise.js       M365-Nachweise je Annex-A-Control
 js/arbeit.js          Arbeitsvorrat, globale Suche, Direktlinks, Nachweisbereich
 js/anfragen.js        Register für Betroffenenanfragen inkl. Antwortentwürfe
